@@ -201,26 +201,32 @@ quick
 max_allowed_packet = 256M
 EOF
 COPY demo-assets/seed.sql /tmp/seed.sql
-RUN ln -sf /opt/ace/server/mysql/conf/my.cnf /etc/my.cnf \
-    && ln -sf /opt/ace/server/mysql/bin/* /usr/local/bin/ \
-    && chown -R mysql:mysql /opt/ace/server/mysql \
-    && chmod -R 700 /opt/ace/server/mysql \
-    && /opt/ace/server/mysql/scripts/mariadb-install-db \
+RUN set -eu; \
+    ln -sf /opt/ace/server/mysql/conf/my.cnf /etc/my.cnf; \
+    ln -sf /opt/ace/server/mysql/bin/* /usr/local/bin/; \
+    chown -R mysql:mysql /opt/ace/server/mysql; \
+    chmod -R 700 /opt/ace/server/mysql; \
+    /opt/ace/server/mysql/scripts/mariadb-install-db \
         --defaults-file=/opt/ace/server/mysql/conf/my.cnf \
         --user=mysql --basedir=/opt/ace/server/mysql --datadir=/opt/ace/server/mysql/data \
-        --auth-root-authentication-method=normal --skip-test-db --skip-name-resolve \
-    && UNIT="$(ls /opt/ace/server/mysql/support-files/systemd/mysqld.service /opt/ace/server/mysql/lib/systemd/system/mysqld.service /opt/ace/server/mysql/usr/lib/systemd/system/mysqld.service 2>/dev/null | head -n 1)" \
-    && cp -f "${UNIT}" /etc/systemd/system/mysqld.service \
-    && sed -i 's/^LimitNOFILE.*$/LimitNOFILE=32768/' /etc/systemd/system/mysqld.service \
-    && chmod 644 /etc/systemd/system/mysqld.service \
-    && /opt/ace/server/mysql/bin/mariadbd --defaults-file=/opt/ace/server/mysql/conf/my.cnf --user=mysql & \
-       PID=$!; \
-       for i in $(seq 1 30); do /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf ping >/dev/null 2>&1 && break; sleep 1; done; \
-       /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf -u root password 'AceDemoRoot123!'; \
-       MYSQL_PWD='AceDemoRoot123!' /opt/ace/server/mysql/bin/mysql --defaults-file=/opt/ace/server/mysql/conf/my.cnf -uroot < /tmp/seed.sql; \
-       MYSQL_PWD='AceDemoRoot123!' /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf -uroot shutdown; \
-       wait "${PID}" || true; \
-       rm -f /tmp/seed.sql
+        --auth-root-authentication-method=normal --skip-test-db --skip-name-resolve; \
+    UNIT="$(ls /opt/ace/server/mysql/support-files/systemd/mysqld.service /opt/ace/server/mysql/lib/systemd/system/mysqld.service /opt/ace/server/mysql/usr/lib/systemd/system/mysqld.service 2>/dev/null | head -n 1)"; \
+    cp -f "${UNIT}" /etc/systemd/system/mysqld.service; \
+    sed -i 's/^LimitNOFILE.*$/LimitNOFILE=32768/' /etc/systemd/system/mysqld.service; \
+    chmod 644 /etc/systemd/system/mysqld.service; \
+    /opt/ace/server/mysql/bin/mariadbd --defaults-file=/opt/ace/server/mysql/conf/my.cnf --user=mysql & \
+    PID=$!; \
+    READY=0; \
+    for i in $(seq 1 60); do \
+        if /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf ping >/dev/null 2>&1; then READY=1; break; fi; \
+        sleep 0.5; \
+    done; \
+    test "${READY}" -eq 1; \
+    /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf -u root password 'AceDemoRoot123!'; \
+    MYSQL_PWD='AceDemoRoot123!' /opt/ace/server/mysql/bin/mysql --defaults-file=/opt/ace/server/mysql/conf/my.cnf -uroot < /tmp/seed.sql; \
+    MYSQL_PWD='AceDemoRoot123!' /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf -uroot shutdown || kill "${PID}" || true; \
+    wait "${PID}" || true; \
+    rm -f /tmp/seed.sql
 
 # 6. Wire PHP 8.4, Node.js 22, and Python 3.10 into AcePanel's exact /opt/ace/server/<env>/<slug> layout.
 RUN mkdir -p /opt/ace/server/php/84/bin /opt/ace/server/php/84/sbin /opt/ace/server/php/84/etc /opt/ace/server/php/84/var/run /opt/ace/server/php/84/var/log \
@@ -289,55 +295,66 @@ COPY demo-assets/node-api/server.js /opt/ace/projects/demo-node-api/server.js
 COPY demo-assets/compose/demo-whoami/docker-compose.yml /opt/ace/compose/demo-whoami/docker-compose.yml
 COPY images/ /opt/ace-poc/images/
 
-RUN acepanel init || true \
-    && python3 -c 'import pathlib, re; \
+RUN set -eu; \
+    acepanel init || true; \
+    python3 -c 'import pathlib, re; \
 cfg = pathlib.Path("/opt/ace/panel/storage/config.yml"); \
 m = re.search(r"(?m)^\s*key:\s*(\S+)", cfg.read_text()); \
 assert m and len(m.group(1)) == 32, f"unexpected app.key after init: {m}"; \
 tpl = pathlib.Path("/opt/ace-poc/config.poc.yml").read_text(); \
 cfg.write_text(re.sub(r"(?m)^(\s*key:\s*)\S+", r"\g<1>" + m.group(1), tpl)); \
-cfg.chmod(0o600)' \
-    && acepanel user username admin demo \
-    && acepanel user password demo demo123456 \
-    && acepanel setting write name "AcePanel" \
-    && acepanel sync || true \
-    && acepanel setting write webserver nginx \
-    && acepanel setting write mysql_root_password 'AceDemoRoot123!' \
-    && acepanel setting write offline_mode true \
-    && acepanel setting write auto_update false \
-    && acepanel setting write info_ran 1 \
-    && acepanel app write nginx stable "${NGINX_VERSION}" \
-    && acepanel app write mariadb 114 "${MARIADB_VERSION}" \
-    && acepanel app write redis stable "${REDIS_VERSION}" \
-    && DOCKER_VER="$(dockerd --version | awk '{print $3}' | tr -d ',')" \
-    && acepanel app write docker stable "${DOCKER_VER:-29.0.0}" \
-    && /opt/ace/server/mysql/bin/mariadbd --defaults-file=/opt/ace/server/mysql/conf/my.cnf --user=mysql & \
-       DB_PID=$!; \
-       /opt/ace/server/redis/bin/redis-server /opt/ace/server/redis/redis.conf --supervised no --daemonize no & \
-       REDIS_PID=$!; \
-       for i in $(seq 1 30); do /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf ping >/dev/null 2>&1 && break; sleep 0.5; done; \
-       for i in $(seq 1 20); do /opt/ace/server/redis/bin/redis-cli ping >/dev/null 2>&1 && break; sleep 0.2; done; \
-       acepanel database add-server --type=mysql --name=local_mysql --host=127.0.0.1 --port=3306 --username=root --password='AceDemoRoot123!' --remark='本地 MariaDB 11.4'; \
-       acepanel database add-server --type=redis --name=local_redis --host=127.0.0.1 --port=6379 --remark='本地 Redis 8'; \
-       MYSQL_PWD='AceDemoRoot123!' /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf -uroot shutdown || true; \
-       /opt/ace/server/redis/bin/redis-cli shutdown nosave || kill "${REDIS_PID}" || true; \
-       wait "${DB_PID}" "${REDIS_PID}" 2>/dev/null || true \
-    && acepanel website create --type php --name demo-portal --domains demo.acepanel.local --listens 80 --php 84 --remark '全栈演示站（Nginx + PHP 8.4 + MariaDB + Redis）' \
-    && acepanel website create --type proxy --name demo-node-api --domains api.acepanel.local --listens 80 --proxy http://127.0.0.1:3001 --remark 'Node.js 22 反向代理示例' \
-    && acepanel website create --type static --name demo-static --domains static.acepanel.local --listens 80 --remark '静态站点示例' \
-    && cp -f /opt/ace-poc/portal-index.php /opt/ace/sites/demo-portal/public/index.php \
-    && rm -f /opt/ace/sites/demo-portal/public/index.html \
-    && cp -f /opt/ace-poc/static-index.html /opt/ace/sites/demo-static/public/index.html \
-    && chown -R www:www /opt/ace/sites \
-    && sqlite3 /opt/ace/panel/storage/panel.db "\
+cfg.chmod(0o600)'; \
+    acepanel user username admin demo; \
+    acepanel user password demo demo123456; \
+    acepanel setting write name "AcePanel"; \
+    acepanel sync || true; \
+    acepanel setting write webserver nginx; \
+    acepanel setting write mysql_root_password 'AceDemoRoot123!'; \
+    acepanel setting write offline_mode true; \
+    acepanel setting write auto_update false; \
+    acepanel setting write info_ran 1; \
+    acepanel app write nginx stable "${NGINX_VERSION}"; \
+    acepanel app write mariadb 114 "${MARIADB_VERSION}"; \
+    acepanel app write redis stable "${REDIS_VERSION}"; \
+    DOCKER_VER="$(dockerd --version | awk '{print $3}' | tr -d ',')"; \
+    acepanel app write docker stable "${DOCKER_VER:-29.0.0}"; \
+    /opt/ace/server/mysql/bin/mariadbd --defaults-file=/opt/ace/server/mysql/conf/my.cnf --user=mysql & \
+    DB_PID=$!; \
+    /opt/ace/server/redis/bin/redis-server /opt/ace/server/redis/redis.conf --supervised no --daemonize no & \
+    REDIS_PID=$!; \
+    DB_READY=0; \
+    for i in $(seq 1 60); do \
+        if MYSQL_PWD='AceDemoRoot123!' /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf -uroot ping >/dev/null 2>&1; then DB_READY=1; break; fi; \
+        sleep 0.5; \
+    done; \
+    test "${DB_READY}" -eq 1; \
+    REDIS_READY=0; \
+    for i in $(seq 1 40); do \
+        if /opt/ace/server/redis/bin/redis-cli ping >/dev/null 2>&1; then REDIS_READY=1; break; fi; \
+        sleep 0.25; \
+    done; \
+    test "${REDIS_READY}" -eq 1; \
+    acepanel database add-server --type=mysql --name=local_mysql --host=127.0.0.1 --port=3306 --username=root --password='AceDemoRoot123!' --remark='本地 MariaDB 11.4'; \
+    acepanel database add-server --type=redis --name=local_redis --host=127.0.0.1 --port=6379 --remark='本地 Redis 8'; \
+    MYSQL_PWD='AceDemoRoot123!' /opt/ace/server/mysql/bin/mysqladmin --defaults-file=/opt/ace/server/mysql/conf/my.cnf -uroot shutdown || kill "${DB_PID}" || true; \
+    /opt/ace/server/redis/bin/redis-cli shutdown nosave || kill "${REDIS_PID}" || true; \
+    wait "${DB_PID}" "${REDIS_PID}" 2>/dev/null || true; \
+    acepanel website create --type php --name demo-portal --domains demo.acepanel.local --listens 80 --php 84 --remark '全栈演示站（Nginx + PHP 8.4 + MariaDB + Redis）'; \
+    acepanel website create --type proxy --name demo-node-api --domains api.acepanel.local --listens 80 --proxy http://127.0.0.1:3001 --remark 'Node.js 22 反向代理示例'; \
+    acepanel website create --type static --name demo-static --domains static.acepanel.local --listens 80 --remark '静态站点示例'; \
+    cp -f /opt/ace-poc/portal-index.php /opt/ace/sites/demo-portal/public/index.php; \
+    rm -f /opt/ace/sites/demo-portal/public/index.html; \
+    cp -f /opt/ace-poc/static-index.html /opt/ace/sites/demo-static/public/index.html; \
+    chown -R www:www /opt/ace/sites; \
+    sqlite3 /opt/ace/panel/storage/panel.db "\
 UPDATE apps SET show = 1, show_order = 1 WHERE slug = 'nginx'; \
 UPDATE apps SET show = 1, show_order = 2 WHERE slug = 'mariadb'; \
 UPDATE apps SET show = 1, show_order = 3 WHERE slug = 'redis'; \
 UPDATE apps SET show = 1, show_order = 4 WHERE slug = 'docker'; \
-INSERT OR IGNORE INTO projects (name, type, path, created_at, updated_at) VALUES ('demo-node-api', 'general', '/opt/ace/projects/demo-node-api', datetime('now'), datetime('now'));" \
-    && acepanel database list-server | grep -q "local_mysql" \
-    && acepanel database list-server | grep -q "local_redis" \
-    && acepanel user list | grep -q "demo"
+INSERT OR IGNORE INTO projects (name, type, path, created_at, updated_at) VALUES ('demo-node-api', 'general', '/opt/ace/projects/demo-node-api', datetime('now'), datetime('now'));"; \
+    acepanel database list-server | grep -q "local_mysql"; \
+    acepanel database list-server | grep -q "local_redis"; \
+    acepanel user list | grep -q "demo"
 
 # Route default_server on :80 directly to demo-portal so https://80-<sandboxId>.<domain> renders the live PHP demo!
 RUN cat > /opt/ace/server/nginx/conf/default.conf <<'EOF'
