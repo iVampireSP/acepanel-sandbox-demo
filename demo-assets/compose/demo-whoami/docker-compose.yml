@@ -1,0 +1,7 @@
+services:
+  whoami:
+    image: traefik/whoami:latest
+    container_name: demo-whoami
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:80"

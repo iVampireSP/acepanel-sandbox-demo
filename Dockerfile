@@ -79,12 +79,15 @@ ENV container=docker \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
-# 1. Install systemd, Docker CE (+ Compose v2), PHP 8.4-FPM (+ extensions), runtime shared libs, and O&M tools.
+# 1. Install systemd, Docker CE (+ Compose v2), PHP 8.4-FPM (+ extensions), UFW, smartmontools, runtime shared libs, and O&M tools.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        systemd systemd-sysv dbus \
-        ca-certificates curl gnupg software-properties-common \
-        openssh-server cron procps iproute2 iptables nftables \
-        zip unzip p7zip-full tar xz-utils zstd git sqlite3 python3 vim-tiny htop lsof \
+        systemd systemd-sysv dbus tzdata sudo \
+        ca-certificates curl wget aria2 gnupg software-properties-common \
+        openssh-server cron procps iproute2 iptables nftables ufw \
+        iputils-ping dnsutils net-tools traceroute mtr-tiny netcat-openbsd \
+        smartmontools parted lvm2 rsync \
+        zip unzip p7zip-full tar xz-utils zstd bzip2 dos2unix make git sqlite3 python3 \
+        vim-tiny nano less jq tree htop lsof \
         libgd3 libonig5 libsodium23 libxml2 libxslt1.1 libbrotli1 libicu70 libzstd1 \
         libaio1 libquadmath0 libatomic1 libncurses5 libnuma1 libssl3 libevent-2.1-7 libpcre2-8-0 \
     && add-apt-repository -y ppa:ondrej/php \
@@ -119,11 +122,20 @@ RUN groupadd -f www && (id -u www >/dev/null 2>&1 || useradd -s /sbin/nologin -g
     && rm -f /etc/systemd/system/multi-user.target.wants/systemd-resolved.service \
              /etc/systemd/system/multi-user.target.wants/systemd-networkd.service
 
-# 3. Local sshd (127.0.0.1:22) for AcePanel Web SSH.
+# 3. Local sshd (127.0.0.1:22) for AcePanel Web SSH & PVM-compatible UFW firewall setup.
 RUN mkdir -p /run/sshd \
     && sed -i 's/^#\?ListenAddress .*/ListenAddress 127.0.0.1/' /etc/ssh/sshd_config \
     && sed -i 's/^#\?PermitRootLogin .*/PermitRootLogin yes/' /etc/ssh/sshd_config \
-    && echo 'root:demo123456' | chpasswd
+    && echo 'root:demo123456' | chpasswd \
+    && sed -i 's/^IPV6=.*/IPV6=no/' /etc/default/ufw \
+    && sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw \
+    && sed -i 's/^LOGLEVEL=.*/LOGLEVEL=off/' /etc/ufw/ufw.conf \
+    && sed -i '/-m limit/d; /-j LOG/d; /--log-prefix/d' \
+        /etc/ufw/before.rules /etc/ufw/after.rules /etc/ufw/before6.rules /etc/ufw/after6.rules \
+        /usr/share/ufw/iptables/before.rules /usr/share/ufw/iptables/after.rules \
+        /usr/share/ufw/iptables/before6.rules /usr/share/ufw/iptables/after6.rules \
+    && printf '* soft nofile 1048576\n* hard nofile 1048576\n* soft nproc 1048576\n* hard nproc 1048576\n' >> /etc/security/limits.conf \
+    && echo 'PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' >> /etc/environment
 
 # 4. Copy AcePanel-native Nginx & Redis from builder stages.
 COPY --from=nginx-builder /opt/ace/server/nginx /opt/ace/server/nginx
@@ -254,20 +266,27 @@ RUN mkdir -p /opt/ace/server/nodejs/22 /opt/ace/server/python/3.10/bin \
     && ln -sf /opt/ace/server/nodejs/22/bin/node /usr/local/bin/node22 \
     && ln -sf /usr/bin/python3 /opt/ace/server/python/3.10/bin/python3
 
-# 7. Install AcePanel static binaries, sync catalog cache, register apps & create live demo sites/projects.
-RUN mkdir -p /opt/ace/panel/storage/logs /opt/ace/sites /opt/ace/projects/demo-node-api /opt/ace/backup /opt/ace-poc/images \
+# 7. Install AcePanel static binaries, sync catalog cache, register apps & create live demo sites/projects/compose.
+RUN mkdir -p /opt/ace/panel/storage/logs/task /opt/ace/panel/storage/customize \
+        /opt/ace/panel/storage/firewall /opt/ace/panel/storage/templates \
+        /opt/ace/sites /opt/ace/projects/demo-node-api /opt/ace/compose/demo-whoami \
+        /opt/ace/backup /opt/ace/cert /opt/ace/tmp \
+        /opt/ace/server/webhook /opt/ace/server/cron/logs /opt/ace-poc/images \
     && curl -fsSL "https://github.com/acepanel/panel/releases/download/v${ACEPANEL_VERSION}/panel_${ACEPANEL_VERSION}_linux_${TARGETARCH}.zip" \
         -o /tmp/acepanel.zip \
     && unzip -oq /tmp/acepanel.zip -d /opt/ace/panel \
     && rm -f /tmp/acepanel.zip \
     && chmod +x /opt/ace/panel/ace /opt/ace/panel/cli \
-    && ln -sf /opt/ace/panel/cli /usr/local/bin/acepanel
+    && ln -sf /opt/ace/panel/cli /usr/local/bin/acepanel \
+    && ln -sf /opt/ace/panel/cli /usr/local/sbin/acepanel \
+    && ln -sf /opt/ace/panel/cli /usr/local/sbin/ace
 
 COPY config.poc.yml /opt/ace-poc/config.poc.yml
 COPY config.poc.yml /opt/ace/panel/storage/config.yml
 COPY demo-assets/portal/index.php /opt/ace-poc/portal-index.php
 COPY demo-assets/static/index.html /opt/ace-poc/static-index.html
 COPY demo-assets/node-api/server.js /opt/ace/projects/demo-node-api/server.js
+COPY demo-assets/compose/demo-whoami/docker-compose.yml /opt/ace/compose/demo-whoami/docker-compose.yml
 COPY images/ /opt/ace-poc/images/
 
 RUN acepanel init || true \
@@ -373,6 +392,7 @@ RUN chmod 0755 /usr/local/bin/docker-storage-init.sh /usr/local/bin/poc-docker-p
         php-fpm-84.service \
         demo-node-api.service \
         acepanel.service \
+        ufw.service \
         ssh.service \
         cron.service
 

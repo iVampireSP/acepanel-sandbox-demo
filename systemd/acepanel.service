@@ -11,6 +11,8 @@ ExecStart=/opt/ace/panel/ace
 Restart=always
 RestartSec=2
 LimitNOFILE=1048576
+LimitNPROC=1048576
+Delegate=yes
 
 [Install]
 WantedBy=multi-user.target
