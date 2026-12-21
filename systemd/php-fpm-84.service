@@ -1,0 +1,14 @@
+[Unit]
+Description=The PHP 8.4 FastCGI Process Manager (AcePanel)
+After=network.target
+
+[Service]
+Type=simple
+PIDFile=/opt/ace/server/php/84/var/run/php-fpm.pid
+ExecStart=/opt/ace/server/php/84/sbin/php-fpm --nodaemonize --fpm-config /opt/ace/server/php/84/etc/php-fpm.conf -c /opt/ace/server/php/84/etc/php.ini
+ExecReload=/bin/kill -USR2 $MAINPID
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

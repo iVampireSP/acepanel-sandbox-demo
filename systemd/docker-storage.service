@@ -1,0 +1,13 @@
+[Unit]
+Description=Mount loopback ext4 filesystem for Docker overlay2 storage
+DefaultDependencies=no
+Before=docker.service docker.socket containerd.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/docker-storage-init.sh
+
+[Install]
+WantedBy=multi-user.target

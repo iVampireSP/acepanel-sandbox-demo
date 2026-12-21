@@ -1,0 +1,14 @@
+[Unit]
+Description=Demo Node.js 22 HTTP API Project
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ace/projects/demo-node-api
+ExecStart=/opt/ace/server/nodejs/22/bin/node /opt/ace/projects/demo-node-api/server.js
+Restart=always
+RestartSec=2
+Environment=PORT=3001
+
+[Install]
+WantedBy=multi-user.target

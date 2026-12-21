@@ -1,0 +1,14 @@
+[Unit]
+Description=CubeSandbox envd data-plane agent
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/envd -port 49983 -isnotfc
+Restart=always
+RestartSec=1
+StandardOutput=append:/var/log/envd.log
+StandardError=append:/var/log/envd.log
+
+[Install]
+WantedBy=multi-user.target

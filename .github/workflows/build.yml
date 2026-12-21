@@ -1,0 +1,47 @@
+name: Build and Push AcePanel Sandbox Image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare offline Docker demo images tarball
+        run: |
+          mkdir -p images
+          docker pull --platform linux/amd64 alpine:latest
+          docker pull --platform linux/amd64 traefik/whoami:latest
+          docker save alpine:latest traefik/whoami:latest -o images/demo-containers.tar
+          ls -lh images/demo-containers.tar
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/ivampiresp/acepanel-sandbox-demo:latest
+            ghcr.io/ivampiresp/acepanel-sandbox-demo:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

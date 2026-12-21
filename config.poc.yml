@@ -1,0 +1,23 @@
+app:
+  debug: true
+  key: 0123456789abcdef0123456789abcdef
+  locale: zh_CN
+  timezone: Asia/Shanghai
+  root: /opt/ace
+  api_endpoint: api.acepanel.net
+  download_endpoint: dl.acepanel.net
+http:
+  port: 8888
+  entrance: /
+  entrance_error: "418"
+  tls: "off"
+  login_captcha: false
+  ip_header: X-Forwarded-For
+  trusted_proxies: []
+  bind_domain: []
+  bind_ip: []
+  bind_ua: []
+database:
+  debug: false
+session:
+  lifetime: 120

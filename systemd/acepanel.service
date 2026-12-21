@@ -1,0 +1,16 @@
+[Unit]
+Description=AcePanel Server Management Panel
+After=network.target envd.service nginx.service mysqld.service redis.service php-fpm-84.service docker.service demo-node-api.service
+Wants=envd.service nginx.service mysqld.service redis.service php-fpm-84.service docker.service demo-node-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ace/panel
+ExecStartPre=-/usr/local/bin/poc-docker-preload.sh
+ExecStart=/opt/ace/panel/ace
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
